@@ -16,9 +16,9 @@ public class OnOffWidget extends AppWidgetProvider {
         for (int i=0; i<N; i++) {
             int appWidgetId = appWidgetIds[i];
 
-            PendingIntent onOffIntent = PendingIntent.getService(context, 0,
+            PendingIntent onOffIntent = PendingIntent.getForegroundService(context, 0,
                     new Intent(Intent.ACTION_INSERT, null, context, FilterService.class),
-                    PendingIntent.FLAG_CANCEL_CURRENT);
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
             RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.on_off_widget);
             views.setOnClickPendingIntent(R.id.widget_on_off_button, onOffIntent);

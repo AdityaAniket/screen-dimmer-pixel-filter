@@ -40,42 +40,4 @@
         android:layout_centerHorizontal="true"
         android:id="@+id/space2" />
 
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:id="@+id/scrollView2"
-        android:layout_below="@+id/space2"
-        android:layout_centerHorizontal="true">
-
-        <LinearLayout
-            android:orientation="vertical"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_below="@+id/space2"
-            android:layout_centerHorizontal="true">
-
-            <ImageView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:id="@+id/imageView"
-                android:src="@drawable/s1"
-                android:layout_below="@+id/space2"
-                android:scaleType="fitCenter"
-                android:layout_weight="1"
-                android:adjustViewBounds="true"
-                android:paddingBottom="10dp" />
-
-            <ImageView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:id="@+id/imageView2"
-                android:layout_below="@+id/space3"
-                android:layout_centerHorizontal="true"
-                android:src="@drawable/s2"
-                android:scaleType="fitCenter"
-                android:layout_weight="1"
-                android:adjustViewBounds="true" />
-        </LinearLayout>
-    </ScrollView>
-
 </RelativeLayout>

@@ -1,16 +1,12 @@
 package screen.dimmer.pixelfilter;
 
-import android.Manifest;
-import android.app.Activity;
 import android.app.Service;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ActivityInfo;
-import android.content.pm.PackageManager;
 import android.content.res.Configuration;
-import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -24,45 +20,54 @@ import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
-import android.util.DisplayMetrics;
+import android.os.Looper;
+import android.provider.Settings;
+import android.service.quicksettings.TileService;
 import android.util.Log;
 import android.view.Gravity;
-import android.view.View;
 import android.view.WindowManager;
 import android.widget.ImageView;
-import android.widget.TextView;
 
 
 public class FilterService extends Service implements SensorEventListener {
     public static final String LOG = "Pixel Filter"; //NON-NLS
 
+    // Since Android 12 a touch-through (FLAG_NOT_TOUCHABLE) TYPE_APPLICATION_OVERLAY window must have
+    // alpha <= 0.8, otherwise the system blocks every touch that goes through it. Stay just below.
+    private static final float OVERLAY_ALPHA = 0.79f;
+    // The window is made larger than the screen on every side so that rounded/curved edges,
+    // the camera cut-out and system bars are always covered. Multiple of 8 = keeps the pattern phase.
+    private static final int OVERSIZE = 64;
+
     private WindowManager windowManager;
+    private boolean usingAccessibility = false;
     private ImageView view = null;
     private Bitmap bmp;
+    private Handler handler;
 
     private boolean destroyed = false;
     private boolean intentProcessed = false;
     public static boolean running = false;
     public static MainActivity gui = null;
+    private static FilterService current = null;
 
     private SensorManager sensors = null;
     private Sensor lightSensor = null;
     private ScreenOffReceiver screenOffReceiver = null;
 
-    private int samsungBackLightValue = 0;
-    private String SAMSUNG_BACK_LIGHT_SETTING = "button_key_light"; //NON-NLS
-
     private int startCounter = 0;
 
     @Override
     public IBinder onBind(Intent intent) {
-    return null;
+        return null;
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
         running = true;
+        current = this;
+        handler = new Handler(Looper.getMainLooper());
         MainActivity guiCopy = gui;
         if (guiCopy != null) {
             guiCopy.updateCheckbox();
@@ -81,12 +86,34 @@ public class FilterService extends Service implements SensorEventListener {
             IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
             filter.addAction(Intent.ACTION_SCREEN_OFF);
             screenOffReceiver = new ScreenOffReceiver();
-            registerReceiver(screenOffReceiver, filter);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenOffReceiver, filter);
+            }
         } else {
             startFilter();
         }
         Cfg.WasEnabled = true;
         Cfg.Save(this);
+        refreshTile();
+    }
+
+    /** Called by PixelAccessibilityService when it connects or disconnects. */
+    static void accessibilityChanged() {
+        FilterService s = current;
+        if (s != null && s.view != null) {
+            s.stopFilter();
+            s.startFilter();
+        }
+    }
+
+    private void refreshTile() {
+        try {
+            TileService.requestListeningState(this, new ComponentName(this, QuickSettingsTileService.class));
+        } catch (Exception e) {
+            Log.d(LOG, "Cannot refresh tile: " + e); //NON-NLS
+        }
     }
 
     public void startFilter() {
@@ -94,41 +121,39 @@ public class FilterService extends Service implements SensorEventListener {
             return;
         }
 
-        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        PixelAccessibilityService a11y = PixelAccessibilityService.instance;
+        usingAccessibility = Cfg.UseAccessibility && a11y != null;
 
-        view = new ImageView(this);
-        DisplayMetrics metrics = new DisplayMetrics();
-        windowManager.getDefaultDisplay().getRealMetrics(metrics);
-        bmp = Bitmap.createBitmap(Grids.GridSideSize, Grids.GridSideSize, Bitmap.Config.ARGB_4444);
-
-        updatePattern();
-        BitmapDrawable draw = new BitmapDrawable(bmp);
-        draw.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
-        draw.setFilterBitmap(false);
-        draw.setAntiAlias(false);
-        draw.setTargetDensity(metrics.densityDpi);
-
-        view.setBackground(draw);
-
-        WindowManager.LayoutParams params = getLayoutParams();
-        try {
-            windowManager.addView(view, params);
-        } catch (Exception e) {
-            running = false;
-            view = null;
-            Log.d(LOG, "Permission " + Manifest.permission.SYSTEM_ALERT_WINDOW + " not granted - launching permission activity"); //NON-NLS
-            Log.d(LOG, e.toString()); //NON-NLS
-            Intent intent = new Intent(this, PermissionActivity.class);
-            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-            stopSelf();
+        if (!usingAccessibility && !Settings.canDrawOverlays(this)) {
+            askForOverlayPermission();
             return;
         }
 
+        if (usingAccessibility) {
+            windowManager = (WindowManager) a11y.getSystemService(WINDOW_SERVICE);
+        } else {
+            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        }
+
+        bmp = Bitmap.createBitmap(Grids.GridSideSize, Grids.GridSideSize, Bitmap.Config.ARGB_8888);
+        // No density scaling: one bitmap pixel must be exactly one physical screen pixel.
+        bmp.setDensity(Bitmap.DENSITY_NONE);
+
+        ImageView newView = new ImageView(this);
+        updatePattern();
+        newView.setBackground(makeDrawable());
+
+        try {
+            windowManager.addView(newView, getLayoutParams());
+        } catch (Exception e) {
+            Log.d(LOG, "Cannot add overlay window: " + e); //NON-NLS
+            askForOverlayPermission();
+            return;
+        }
+        view = newView;
 
         startCounter++;
         final int handlerStartCounter = startCounter;
-        final Handler handler = new Handler();
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -136,102 +161,95 @@ public class FilterService extends Service implements SensorEventListener {
                     return;
                 }
                 updatePattern();
-                view.invalidate();
-                if (!destroyed) {
-                    handler.postDelayed(this, Grids.ShiftTimeouts[Cfg.ShiftTimeoutIdx]);
-                }
+                view.setBackground(makeDrawable());
+                handler.postDelayed(this, Grids.ShiftTimeouts[Cfg.ShiftTimeoutIdx]);
             }
         }, Grids.ShiftTimeouts[Cfg.ShiftTimeoutIdx]);
+    }
 
-        if (Cfg.SamsungBacklight) {
-            try {
-                samsungBackLightValue = android.provider.Settings.System.getInt(getContentResolver(), SAMSUNG_BACK_LIGHT_SETTING);
-                android.provider.Settings.System.putInt(getContentResolver(), SAMSUNG_BACK_LIGHT_SETTING, 0);
-            } catch (Exception e) {
-            }
+    private void askForOverlayPermission() {
+        running = false;
+        view = null;
+        Log.d(LOG, "Overlay permission not granted - launching permission activity"); //NON-NLS
+        try {
+            Intent intent = new Intent(this, PermissionActivity.class);
+            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Log.d(LOG, "Cannot start permission activity: " + e); //NON-NLS
         }
+        stopSelf();
     }
 
     public void stopFilter() {
+        startCounter++;
         if (view == null) {
             return;
         }
-
-        if (Cfg.SamsungBacklight) {
-            try {
-                android.provider.Settings.System.putInt(getContentResolver(), SAMSUNG_BACK_LIGHT_SETTING, samsungBackLightValue);
-            } catch (Exception e) {
-            }
+        try {
+            windowManager.removeView(view);
+        } catch (Exception e) {
+            Log.d(LOG, "removeView failed (window already gone?): " + e); //NON-NLS
         }
-
-        startCounter++;
-
-        windowManager.removeView(view);
         view = null;
     }
 
-    private WindowManager.LayoutParams getLayoutParams()
-    {
-        //DisplayMetrics metrics = new DisplayMetrics();
-        //windowManager.getDefaultDisplay().getRealMetrics(metrics);
-        Point displaySize = new Point();
-        windowManager.getDefaultDisplay().getRealSize(displaySize);
-        Point windowSize = new Point();
-        windowManager.getDefaultDisplay().getSize(windowSize);
-        displaySize.x += displaySize.x - windowSize.x;
-        displaySize.y += displaySize.y - windowSize.y;
+    private BitmapDrawable makeDrawable() {
+        BitmapDrawable draw = new BitmapDrawable(getResources(), bmp);
+        draw.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        draw.setFilterBitmap(false);
+        draw.setAntiAlias(false);
+        return draw;
+    }
+
+    @SuppressWarnings("deprecation")
+    private WindowManager.LayoutParams getLayoutParams() {
+        Point real = new Point();
+        windowManager.getDefaultDisplay().getRealSize(real);
+
+        int type = usingAccessibility
+                ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                : WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                displaySize.x, //metrics.widthPixels, // + getNavigationBarWidth(), //WindowManager.LayoutParams.MATCH_PARENT,
-                displaySize.y, //metrics.heightPixels, // + getNavigationBarHeight(), //WindowManager.LayoutParams.MATCH_PARENT,
-                0,
-                0,
-                //Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ?
-                //WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY :
-                WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY,
+                real.x + 2 * OVERSIZE,
+                real.y + 2 * OVERSIZE,
+                type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE |
-                        //WindowManager.LayoutParams.FLAG_FULLSCREEN |
-                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
-                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 ?
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_OVERSCAN : 0) |
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS |
-                        //WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
-                        //WindowManager.LayoutParams.FLAG_DIM_BEHIND |
                         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-                PixelFormat.TRANSPARENT
+                PixelFormat.TRANSLUCENT
         );
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.x = -OVERSIZE;
+        params.y = -OVERSIZE;
+        params.setTitle("PixelFilter"); //NON-NLS
+        // Accessibility overlays are "trusted" for touch purposes, so they can be fully opaque.
+        params.alpha = usingAccessibility ? 1.0f : OVERLAY_ALPHA;
 
-        params.buttonBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF;
-        params.dimAmount = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-        params.systemUiVisibility = View.SYSTEM_UI_FLAG_LOW_PROFILE; // View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN;
-        //params.gravity = Gravity.DISPLAY_CLIP_HORIZONTAL | Gravity.DISPLAY_CLIP_VERTICAL;
+        if (Build.VERSION.SDK_INT >= 30) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            params.setFitInsetsTypes(0);
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         return params;
     }
 
-    private int getNavigationBarHeight() {
-        Resources resources = getResources();
-        int id = resources.getIdentifier("navigation_bar_height_landscape", "dimen", "android"); //NON-NLS
-        if (id > 0) {
-            return resources.getDimensionPixelSize(id) * 2;
-        }
-        return 0;
-    }
-
-    private int getNavigationBarWidth() {
-        Resources resources = getResources();
-        int id = resources.getIdentifier("navigation_bar_height", "dimen", "android"); //NON-NLS
-        if (id > 0) {
-            return resources.getDimensionPixelSize(id) * 2;
-        }
-        return 0;
-    }
-
     @Override
-    public int onStartCommand (Intent intent, int flags, int startId) {
-        if (Intent.ACTION_DELETE.equals(intent.getAction()) ||
-                (intentProcessed && Intent.ACTION_INSERT.equals(intent.getAction()))) {
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        Cfg.Init(this);
+        // We are normally started with startForegroundService(), which obliges us to call
+        // startForeground() within a few seconds no matter what happens next.
+        Ntf.show(this, true);
+
+        // intent is null when the system restarts a sticky service after killing its process.
+        String action = intent != null ? intent.getAction() : null;
+
+        if (Intent.ACTION_DELETE.equals(action) ||
+                (intentProcessed && Intent.ACTION_INSERT.equals(action))) {
             Log.d(LOG, "Service got shutdown intent"); //NON-NLS
             Ntf.show(this, false);
             intentProcessed = true;
@@ -245,43 +263,41 @@ public class FilterService extends Service implements SensorEventListener {
                 return START_STICKY;
             }
         }
-        if (Cfg.PersistentNotification && Intent.ACTION_RUN.equals(intent.getAction())) {
+        if (Cfg.PersistentNotification && Intent.ACTION_RUN.equals(action)) {
             startFilter();
             Cfg.WasEnabled = true;
             Cfg.Save(this);
         }
 
         intentProcessed = true;
-        Log.d(LOG, "Service got intent " + intent.getAction()); //NON-NLS
-        if (running && intent.hasExtra(TaskerActivity.BUNDLE_PATTERN)) {
+        Log.d(LOG, "Service got intent " + action); //NON-NLS
+        if (intent != null && running && intent.hasExtra(TaskerActivity.BUNDLE_PATTERN)) {
             Cfg.Pattern = intent.getIntExtra(TaskerActivity.BUNDLE_PATTERN, Cfg.Pattern);
-            if (view != null) {
-                updatePattern();
-                view.invalidate();
-            }
+            refreshPattern();
         }
-        if (running && getString(R.string.intent_brighter).equals(intent.getAction())) {
+        if (running && getString(R.string.intent_brighter).equals(action)) {
             if (Cfg.Pattern > 0 && Cfg.Pattern != Grids.PatternIdCustom) {
                 Cfg.Pattern--;
             }
             Cfg.Save(this);
-            if (view != null) {
-                updatePattern();
-                view.invalidate();
-            }
+            refreshPattern();
         }
-        if (running && getString(R.string.intent_darker).equals(intent.getAction())) {
+        if (running && getString(R.string.intent_darker).equals(action)) {
             if (Cfg.Pattern + 1 < Grids.Patterns.length && Cfg.Pattern + 1 != Grids.PatternIdCustom) {
                 Cfg.Pattern++;
             }
             Cfg.Save(this);
-            if (view != null) {
-                updatePattern();
-                view.invalidate();
-            }
+            refreshPattern();
         }
         Ntf.show(this, true);
         return START_STICKY;
+    }
+
+    private void refreshPattern() {
+        if (view != null) {
+            updatePattern();
+            view.setBackground(makeDrawable());
+        }
     }
 
     @Override
@@ -289,19 +305,30 @@ public class FilterService extends Service implements SensorEventListener {
         super.onDestroy();
         destroyed = true;
         stopFilter();
+        handler.removeCallbacksAndMessages(null);
 
         if (lightSensor != null) {
-            unregisterReceiver(screenOffReceiver);
             sensors.unregisterListener(this, lightSensor);
+        }
+        if (screenOffReceiver != null) {
+            try {
+                unregisterReceiver(screenOffReceiver);
+            } catch (Exception e) {
+                Log.d(LOG, "unregisterReceiver failed: " + e); //NON-NLS
+            }
         }
         Ntf.show(this, false);
 
         Log.d(LOG, "Service stopped"); //NON-NLS
         running = false;
+        if (current == this) {
+            current = null;
+        }
 
         MainActivity guiCopy = gui;
         if (guiCopy != null)
             guiCopy.updateCheckbox();
+        refreshTile();
     }
 
     int getShift() {
@@ -310,7 +337,6 @@ public class FilterService extends Service implements SensorEventListener {
     }
 
     void updatePattern() {
-        //Log.d(LOG, "Filter pattern " + Cfg.Pattern);
         int shift = getShift();
         int shiftX = shift % Grids.GridSideSize;
         int shiftY = shift / Grids.GridSideSize;
@@ -341,20 +367,25 @@ public class FilterService extends Service implements SensorEventListener {
         public void onReceive(Context context, Intent intent) {
             if (lightSensor != null) {
                 if (intent.getAction().equals(Intent.ACTION_SCREEN_OFF)) {
-                    //Log.d(LOG, "Service received screen off, disabling light sensor");
                     sensors.unregisterListener(FilterService.this, lightSensor);
                 } else if (intent.getAction().equals(Intent.ACTION_SCREEN_ON)) {
-                    //Log.d(LOG, "Service received screen on, enabling light sensor");
                     StartSensor.get().registerListener(sensors, FilterService.this, lightSensor, 1200000, 1000000);
                 }
             }
         }
     }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         Log.d(LOG, "Screen orientation changed, updating window layout"); //NON-NLS
-        WindowManager.LayoutParams params = getLayoutParams();
-        windowManager.updateViewLayout(view, params);
+        // view is null while the filter is off (e.g. light sensor says "bright") - the old code crashed here.
+        if (view != null && windowManager != null) {
+            try {
+                windowManager.updateViewLayout(view, getLayoutParams());
+            } catch (Exception e) {
+                Log.d(LOG, "updateViewLayout failed: " + e); //NON-NLS
+            }
+        }
     }
 }

@@ -22,6 +22,8 @@ public class Cfg {
     public static boolean SamsungBacklight = false;
     public static boolean HideNotification = true;
     public static boolean PersistentNotification = true;
+    // New in 3.0: draw through an AccessibilityService (covers status/navigation bars, no 80% alpha cap)
+    public static boolean UseAccessibility = false;
 
     public static String SettingsFileName = "settings.cfg"; //NON-NLS
 
@@ -41,7 +43,7 @@ public class Cfg {
             if (Pattern < 0 || Pattern >= Grids.Patterns.length) {
                 Pattern = 3;
             }
-            if (ShiftTimeoutIdx < 0 || ShiftTimeoutIdx > Grids.ShiftTimeouts.length) {
+            if (ShiftTimeoutIdx < 0 || ShiftTimeoutIdx >= Grids.ShiftTimeouts.length) {
                 ShiftTimeoutIdx = 4;
             }
             for (int i = Grids.PatternIdCustom; i < Grids.Patterns.length; i++) {
@@ -54,6 +56,11 @@ public class Cfg {
             HideNotification = in.readBoolean();
             FirstStart = false;
             PersistentNotification = in.readBoolean();
+            try {
+                UseAccessibility = in.readBoolean(); // absent in files written by older versions
+            } catch (Exception e) {
+                UseAccessibility = false;
+            }
             in.close();
         } catch (Exception e) {
             Log.d(LOG, "Cannot load config file: " + e); //NON-NLS
@@ -81,6 +88,7 @@ public class Cfg {
             out.writeBoolean(SamsungBacklight);
             out.writeBoolean(HideNotification);
             out.writeBoolean(PersistentNotification);
+            out.writeBoolean(UseAccessibility);
             out.close();
         } catch (Exception e) {
             Log.e(LOG, "Cannot save config file: " + e); //NON-NLS

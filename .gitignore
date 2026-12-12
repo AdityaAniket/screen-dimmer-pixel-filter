@@ -1,6 +1,11 @@
-.gradle
-/local.properties
-/.idea/workspace.xml
-/.idea/libraries
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
 .DS_Store
-/build
+# NEVER commit signing keys or passwords
+*.jks
+*.keystore
+keystore*.b64

@@ -40,4 +40,10 @@
     <string name="hide_notification">Less visible notification</string>
     <string name="persistent_notification">Notification when filter not active</string>
 
+    <string name="use_accessibility">Cover status bar and navigation bar (uses Accessibility)</string>
+    <string name="accessibility_label">Pixel Filter overlay</string>
+    <string name="accessibility_description">Lets Pixel Filter draw its pattern above the status bar and navigation bar. It does not read or record anything on your screen.</string>
+    <string name="accessibility_enable_hint">Turn on \"Pixel Filter overlay\" in Accessibility settings. If it is greyed out: App info, three-dot menu, Allow restricted settings.</string>
+    <string name="notif_channel_low">Pixel Filter</string>
+    <string name="notif_channel_min">Pixel Filter (quiet)</string>
 </resources>

@@ -47,6 +47,7 @@ public class TaskerActivity extends Activity {
         Cfg.Init(this);
 
         setContentView(R.layout.activity_tasker);
+        Edge.pad(this);
 
         pattern = Cfg.Pattern;
         PatternNamesWithOff = new String[Grids.PatternNames.length + 1];

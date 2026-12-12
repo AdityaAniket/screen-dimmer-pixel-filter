@@ -16,6 +16,8 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -80,6 +82,8 @@ public class MainActivity extends Activity implements CompoundButton.OnCheckedCh
         }
         setTheme(android.R.style.Theme_DeviceDefault);
         setContentView(R.layout.activity_main);
+        Edge.pad(this);
+        askNotificationPermission();
 
         final Boolean[] patternSelection = new Boolean[1];
         patternSelection[0] = true;
@@ -247,16 +251,36 @@ public class MainActivity extends Activity implements CompoundButton.OnCheckedCh
             }
         });
 
-        CheckBox samsungBacklight = (CheckBox) findViewById(R.id.samsungBacklight);
-        samsungBacklight.setChecked(Cfg.SamsungBacklight);
-        samsungBacklight.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+        // The Samsung key-backlight hack needed WRITE_SETTINGS and is pointless on current phones.
+        findViewById(R.id.samsungBacklight).setVisibility(View.GONE);
+
+        CheckBox useAccessibility = (CheckBox) findViewById(R.id.useAccessibility);
+        useAccessibility.setChecked(Cfg.UseAccessibility);
+        useAccessibility.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton compoundButton, boolean b) {
-                Cfg.SamsungBacklight = b;
+                Cfg.UseAccessibility = b;
                 Cfg.Save(MainActivity.this);
+                if (b && PixelAccessibilityService.instance == null) {
+                    Toast.makeText(MainActivity.this, R.string.accessibility_enable_hint, Toast.LENGTH_LONG).show();
+                    try {
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Exception e) {
+                        Log.d(LOG, "Cannot open accessibility settings: " + e); //NON-NLS
+                    }
+                }
                 restartServiceIfNeeded();
             }
         });
+    }
+
+    private void askNotificationPermission() {
+        // Android 13+: without this the foreground-service notification is hidden from the shade.
+        // The filter itself works either way.
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
     }
 
     @Override
@@ -268,7 +292,13 @@ public class MainActivity extends Activity implements CompoundButton.OnCheckedCh
 
         Intent intent = new Intent(this, FilterService.class);
         if (isChecked) {
-            startService(intent);
+            boolean viaAccessibility = Cfg.UseAccessibility && PixelAccessibilityService.instance != null;
+            if (!viaAccessibility && !Settings.canDrawOverlays(this)) {
+                // We are in the foreground here, so we may open the settings page right away.
+                startActivity(new Intent(this, PermissionActivity.class));
+                return;
+            }
+            startForegroundService(intent);
         } else {
             stopService(intent);
             Cfg.WasEnabled = false;

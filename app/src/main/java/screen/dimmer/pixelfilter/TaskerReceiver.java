@@ -28,7 +28,11 @@ public final class TaskerReceiver extends BroadcastReceiver
             context.stopService(service);
         } else {
             service.putExtra(TaskerActivity.BUNDLE_PATTERN, pattern);
-            context.startService(service);
+            try {
+                context.startForegroundService(service);
+            } catch (Exception e) {
+                Log.d(LOG, "Tasker: cannot start service from background: " + e); //NON-NLS
+            }
         }
     }
 }

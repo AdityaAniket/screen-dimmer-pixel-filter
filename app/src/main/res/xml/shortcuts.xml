@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="configure"
+        android:enabled="true"
+        android:icon="@drawable/ic_build"
+        android:shortcutShortLabel="@string/configure"
+        android:shortcutLongLabel="@string/configure">
+        <intent
+            android:action="android.intent.action.EDIT"
+            android:targetPackage="screen.dimmer.pixelfilter"
+            android:targetClass="screen.dimmer.pixelfilter.MainActivity" />
+    </shortcut>
+</shortcuts>

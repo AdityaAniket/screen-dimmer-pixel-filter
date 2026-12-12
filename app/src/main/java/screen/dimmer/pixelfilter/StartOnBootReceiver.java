@@ -3,7 +3,6 @@ package screen.dimmer.pixelfilter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Bundle;
 import android.util.Log;
 
 public final class StartOnBootReceiver extends BroadcastReceiver
@@ -19,9 +18,11 @@ public final class StartOnBootReceiver extends BroadcastReceiver
             if (!Cfg.WasEnabled) {
                 service.setAction(Intent.ACTION_DELETE);
             }
-            context.startService(service);
-            return;
+            try {
+                context.startForegroundService(service);
+            } catch (Exception e) {
+                Log.d(LOG, "Cannot start service at boot: " + e); //NON-NLS
+            }
         }
-        System.exit(0);
     }
 }
